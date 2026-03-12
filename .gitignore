@@ -1,0 +1,10 @@
+.gradle/
+build/
+gradle.properties
+
+
+*.iml
+.vscode/
+.idea/
+.tmp
+.log
