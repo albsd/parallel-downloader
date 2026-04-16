@@ -4,20 +4,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.nio.channels.FileChannel
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.util.concurrent.Semaphore
 
 class ParallelDownloader(
     private val httpClient: HttpClient = HttpClient.newHttpClient(),
-    private val chunkSize: Long = 1024L * 1024L,
+    private val chunkSize: Long = 50L * 1024L,
     private val numThreads: Int = Runtime.getRuntime().availableProcessors()
 ) {
 
@@ -57,7 +57,7 @@ class ParallelDownloader(
         return chunks
     }
 
-    private suspend fun downloadChunk(url: String, chunk: ChunkInfo, channel: FileChannel) = withContext(Dispatchers.IO) {
+    private fun downloadChunk(url: String, chunk: ChunkInfo, channel: FileChannel) {
             val request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .header("Range", "bytes=${chunk.start}-${chunk.end}")
@@ -89,6 +89,8 @@ class ParallelDownloader(
 
             val chunks = calculateChunks(metadata.contentLength)
 
+            println("Downloading ${chunks.size} chunk(s) using up to $numThreads thread(s)")
+
             val channel = FileChannel.open(outputPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
 
             try {
@@ -97,23 +99,17 @@ class ParallelDownloader(
                 val semaphore = Semaphore(numThreads)
 
                 coroutineScope {
-                    chunks.map {
-                        chunk -> 
-                            async(Dispatchers.IO) {
-                                semaphore.acquire()
-                                try {
-                                    downloadChunk(url, chunk, channel)
-                                } finally {
-                                    semaphore.release()
-                                }
-                            }
+                    chunks.map { chunk ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit { downloadChunk(url, chunk, channel) }
+                        }
                     }.awaitAll()
                 }
             } finally {
                 channel.close()
             }
 
-            DownloadResult.Success(outputPath.toString(), metadata.contentLength)
+            DownloadResult.Success(outputPath.toString(), metadata.contentLength, chunks.size)
         } catch (e: Exception) {
             DownloadResult.Failure(e.message ?: "Unknown error", e)
         }

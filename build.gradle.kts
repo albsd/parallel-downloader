@@ -1,10 +1,11 @@
 plugins {
     kotlin("jvm") version "2.1.0"
     application
+    id("com.gradleup.shadow") version "9.0.0"
 }
 
 group = "io.github.albsd"
-version = "1.0-SNAPSHOT"
+version = "1.0"
 
 kotlin {
     jvmToolchain(21)
